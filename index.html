@@ -1,30 +1,227 @@
-function getSheetData() {
-  return new Promise((resolve, reject) => {
-    const callbackName = "__sheetCallback_" + Date.now();
 
-    const script = document.createElement("script");
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TN KL IGCC Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+body{font-family:Arial,sans-serif;margin:0;padding:20px;background:#f3f6fb;color:#172033}
+h1{margin-top:0}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:15px}
+.card,.panel{background:white;padding:18px;border-radius:12px;box-shadow:0 2px 8px #0001;margin-bottom:15px}
+.value{font-size:26px;font-weight:bold;margin-top:8px}
+.controls{display:flex;gap:10px;flex-wrap:wrap;margin:15px 0}
+input,select,button{padding:10px;border:1px solid #ccd3df;border-radius:7px}
+button{background:#174ea6;color:white;cursor:pointer}
+.status{margin:12px 0;color:#16733c}
+.error{color:#c62828}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:15px}
+canvas{max-height:300px}
+table{border-collapse:collapse;width:100%;background:white}
+th,td{padding:10px;border-bottom:1px solid #eee;text-align:left;white-space:nowrap}
+th{background:#eaf0fa}
+.table-wrap{overflow:auto}
+</style>
+</head>
+<body>
 
-    const cleanup = () => {
-      delete window[callbackName];
-      script.remove();
-    };
+<h1>TN KL IGCC Dashboard</h1>
+<div id="status" class="status">Loading data...</div>
 
-    window[callbackName] = (result) => {
-      cleanup();
-      resolve(result);
-    };
+<div class="controls">
+<input id="search" placeholder="Search records...">
+<select id="dateFilter"><option value="">All dates</option></select>
+<button id="refresh">Refresh Data</button>
+</div>
 
-    script.onerror = () => {
-      cleanup();
-      reject(new Error("Google Sheet data access failed. Check Publish settings."));
-    };
+<div class="cards">
+<div class="card">Total Records<div class="value" id="total">0</div></div>
+<div class="card">Total Amount<div class="value" id="amount">0</div></div>
+<div class="card">Categories<div class="value" id="categories">0</div></div>
+</div>
 
-    const tqx = "out:json;responseHandler:" + callbackName;
+<div class="charts">
+<div class="panel"><h3>Category Summary</h3><canvas id="barChart"></canvas></div>
+<div class="panel"><h3>Category Distribution</h3><canvas id="pieChart"></canvas></div>
+</div>
 
-    script.src =
-      `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=${encodeURIComponent(tqx)}&gid=${SHEET_GID}`;
+<div class="panel">
+<h3>Source Records</h3>
+<div class="table-wrap">
+<table>
+<thead id="tableHead"></thead>
+<tbody id="tableBody"></tbody>
+</table>
+</div>
+</div>
 
-    document.body.appendChild(script);
+<script>
+const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vRb3-_arhF5V29TUV50XZhQJlYJae4--rF0ed_8jp9yfO_vACmW4eUtk9SN30-rtneaEzltsBLIzC6I/pub?gid=134717663&single=true&output=csv";
+
+let headers = [];
+let allRows = [];
+let barChart = null;
+let pieChart = null;
+
+const $ = id => document.getElementById(id);
+
+function parseCSV(text) {
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let quoted = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+
+    if (ch === '"') {
+      if (quoted && text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (ch === "," && !quoted) {
+      row.push(cell);
+      cell = "";
+    } else if ((ch === "\n" || ch === "\r") && !quoted) {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell);
+      if (row.some(v => v.trim() !== "")) rows.push(row);
+      row = [];
+      cell = "";
+    } else {
+      cell += ch;
+    }
+  }
+
+  row.push(cell);
+  if (row.some(v => v.trim() !== "")) rows.push(row);
+
+  return rows;
+}
+
+function detectColumns() {
+  const lower = headers.map(h => h.toLowerCase());
+
+  window.dateCol = lower.findIndex(h => h.includes("date"));
+  window.categoryCol = lower.findIndex(h =>
+    h.includes("category") || h.includes("type") || h.includes("store")
+  );
+  window.amountCol = lower.findIndex(h =>
+    h.includes("amount") || h.includes("total") || h.includes("value")
+  );
+}
+
+function populateDateFilter() {
+  const dates = new Set();
+
+  if (window.dateCol >= 0) {
+    allRows.forEach(row => {
+      if (row[window.dateCol]) dates.add(row[window.dateCol]);
+    });
+  }
+
+  $("dateFilter").innerHTML = '<option value="">All dates</option>';
+
+  [...dates].sort().forEach(date => {
+    const option = document.createElement("option");
+    option.value = date;
+    option.textContent = date;
+    $("dateFilter").appendChild(option);
+  });
+}
+
+function filteredRows() {
+  const search = $("search").value.toLowerCase();
+  const date = $("dateFilter").value;
+
+  return allRows.filter(row => {
+    const matchesSearch = row.some(v =>
+      String(v).toLowerCase().includes(search)
+    );
+
+    const matchesDate = !date ||
+      (window.dateCol >= 0 && row[window.dateCol] === date);
+
+    return matchesSearch && matchesDate;
+  });
+}
+
+function render() {
+  const rows = filteredRows();
+
+  $("total").textContent = rows.length.toLocaleString();
+
+  let totalAmount = 0;
+  if (window.amountCol >= 0) {
+    rows.forEach(row => {
+      const n = Number(String(row[window.amountCol]).replace(/[^0-9.-]/g, ""));
+      if (Number.isFinite(n)) totalAmount += n;
+    });
+  }
+
+  $("amount").textContent = totalAmount.toLocaleString("en-IN", {
+    maximumFractionDigits: 2
+  });
+
+  const categoryCounts = {};
+  if (window.categoryCol >= 0) {
+    rows.forEach(row => {
+      const category = row[window.categoryCol] || "Other";
+      categoryCounts[category] = (categoryCounts[category] || 0) + 1;
+    });
+  }
+
+  $("categories").textContent = Object.keys(categoryCounts).length;
+
+  $("tableHead").innerHTML =
+    "<tr>" + headers.map(h => `<th>${escapeHTML(h)}</th>`).join("") + "</tr>";
+
+  $("tableBody").innerHTML = rows.slice(0, 1000).map(row =>
+    "<tr>" + headers.map((_, i) =>
+      `<td>${escapeHTML(row[i] || "")}</td>`
+    ).join("") + "</tr>"
+  ).join("");
+
+  renderCharts(categoryCounts);
+}
+
+function escapeHTML(value) {
+  return String(value).replace(/[&<>"']/g, ch => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[ch]);
+}
+
+function renderCharts(counts) {
+  const labels = Object.keys(counts);
+  const values = Object.values(counts);
+
+  if (barChart) barChart.destroy();
+  if (pieChart) pieChart.destroy();
+
+  barChart = new Chart($("barChart"), {
+    type: "bar",
+    data: {
+      labels,
+      datasets: [{ label: "Records", data: values }]
+    },
+    options: { responsive: true, maintainAspectRatio: false }
+  });
+
+  pieChart = new Chart($("pieChart"), {
+    type: "doughnut",
+    data: {
+      labels,
+      datasets: [{ data: values }]
+    },
+    options: { responsive: true, maintainAspectRatio: false }
   });
 }
 
@@ -34,27 +231,29 @@ async function loadData() {
   $("refresh").disabled = true;
 
   try {
-    const result = await getSheetData();
+    const response = await fetch(CSV_URL + "&cache=" + Date.now());
 
-    if (result.status === "error") {
-      throw new Error(
-        result.errors?.[0]?.detailed_message || "Google Sheet error"
-      );
+    if (!response.ok) {
+      throw new Error("Google Sheet download failed: " + response.status);
     }
 
-    const table = result.table;
+    const csvText = await response.text();
 
-    headers = table.cols.map(
-      (c, i) => c.label || c.id || `Column ${i + 1}`
-    );
-
-    allRows = table.rows.map(row =>
-      headers.map((_, i) => row.c[i] ? row.c[i].v : "")
-    );
-
-    if (!headers.length) {
-      throw new Error("No columns found in Google Sheet.");
+    if (csvText.trim().startsWith("<")) {
+      throw new Error("Google returned a webpage instead of CSV. Check Publish settings.");
     }
+
+    const csvRows = parseCSV(csvText);
+
+    if (csvRows.length < 2) {
+      throw new Error("No data found in published Google Sheet.");
+    }
+
+    headers = csvRows[0].map(h => h.trim());
+
+    allRows = csvRows.slice(1).map(row =>
+      headers.map((_, i) => row[i] || "")
+    );
 
     detectColumns();
     populateDateFilter();
@@ -66,8 +265,17 @@ async function loadData() {
   } catch (error) {
     $("status").textContent = error.message;
     $("status").className = "status error";
-
   } finally {
     $("refresh").disabled = false;
   }
 }
+
+$("search").addEventListener("input", render);
+$("dateFilter").addEventListener("change", render);
+$("refresh").addEventListener("click", loadData);
+
+loadData();
+setInterval(loadData, 300000);
+</script>
+</body>
+</html>
