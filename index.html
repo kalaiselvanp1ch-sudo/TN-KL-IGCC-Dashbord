@@ -6,7 +6,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TN KL IGCC Dashboard</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
 <style>
+*{box-sizing:border-box}
 body{font-family:Arial,sans-serif;margin:0;padding:20px;background:#f3f6fb;color:#172033}
 h1{margin-top:0}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:15px}
@@ -15,6 +17,7 @@ h1{margin-top:0}
 .controls{display:flex;gap:10px;flex-wrap:wrap;margin:15px 0}
 input,select,button{padding:10px;border:1px solid #ccd3df;border-radius:7px}
 button{background:#174ea6;color:white;cursor:pointer}
+button:disabled{opacity:.5}
 .status{margin:12px 0;color:#16733c}
 .error{color:#c62828}
 .charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:15px}
@@ -25,6 +28,7 @@ th{background:#eaf0fa}
 .table-wrap{overflow:auto}
 </style>
 </head>
+
 <body>
 
 <h1>TN KL IGCC Dashboard</h1>
@@ -32,19 +36,39 @@ th{background:#eaf0fa}
 
 <div class="controls">
 <input id="search" placeholder="Search records...">
-<select id="dateFilter"><option value="">All dates</option></select>
+<select id="dateFilter">
+<option value="">All dates</option>
+</select>
 <button id="refresh">Refresh Data</button>
 </div>
 
 <div class="cards">
-<div class="card">Total Records<div class="value" id="total">0</div></div>
-<div class="card">Total Amount<div class="value" id="amount">0</div></div>
-<div class="card">Categories<div class="value" id="categories">0</div></div>
+<div class="card">
+Total Records
+<div class="value" id="total">0</div>
+</div>
+
+<div class="card">
+Total Amount
+<div class="value" id="amount">0</div>
+</div>
+
+<div class="card">
+Categories
+<div class="value" id="categories">0</div>
+</div>
 </div>
 
 <div class="charts">
-<div class="panel"><h3>Category Summary</h3><canvas id="barChart"></canvas></div>
-<div class="panel"><h3>Category Distribution</h3><canvas id="pieChart"></canvas></div>
+<div class="panel">
+<h3>Category Summary</h3>
+<canvas id="barChart"></canvas>
+</div>
+
+<div class="panel">
+<h3>Category Distribution</h3>
+<canvas id="pieChart"></canvas>
+</div>
 </div>
 
 <div class="panel">
@@ -58,7 +82,10 @@ th{background:#eaf0fa}
 </div>
 
 <script>
-const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vRb3-_arhF5V29TUV50XZhQJlYJae4--rF0ed_8jp9yfO_vACmW4eUtk9SN30-rtneaEzltsBLIzC6I/pub?gid=134717663&single=true&output=csv";
+
+// GOOGLE SHEET CSV URL
+const CSV_URL =
+"https://docs.google.com/spreadsheets/d/e/2PACX-1vRb3-_arhF5V29TUV50XZhQJlYJae4--rF0ed_8jp9yfO_vACmW4eUtk9SN30-rtneaEzltsBLIzC6I/pub?gid=134717663&single=true&output=csv";
 
 let headers = [];
 let allRows = [];
@@ -67,6 +94,7 @@ let pieChart = null;
 
 const $ = id => document.getElementById(id);
 
+// CSV PARSER
 function parseCSV(text) {
   const rows = [];
   let row = [];
@@ -83,48 +111,69 @@ function parseCSV(text) {
       } else {
         quoted = !quoted;
       }
-    } else if (ch === "," && !quoted) {
+    }
+    else if (ch === "," && !quoted) {
       row.push(cell);
       cell = "";
-    } else if ((ch === "\n" || ch === "\r") && !quoted) {
+    }
+    else if ((ch === "\n" || ch === "\r") && !quoted) {
       if (ch === "\r" && text[i + 1] === "\n") i++;
       row.push(cell);
-      if (row.some(v => v.trim() !== "")) rows.push(row);
+
+      if (row.some(v => v.trim() !== "")) {
+        rows.push(row);
+      }
+
       row = [];
       cell = "";
-    } else {
+    }
+    else {
       cell += ch;
     }
   }
 
   row.push(cell);
-  if (row.some(v => v.trim() !== "")) rows.push(row);
+
+  if (row.some(v => v.trim() !== "")) {
+    rows.push(row);
+  }
 
   return rows;
 }
 
+// DETECT COLUMNS
 function detectColumns() {
   const lower = headers.map(h => h.toLowerCase());
 
   window.dateCol = lower.findIndex(h => h.includes("date"));
+
   window.categoryCol = lower.findIndex(h =>
-    h.includes("category") || h.includes("type") || h.includes("store")
+    h.includes("category") ||
+    h.includes("type") ||
+    h.includes("store")
   );
+
   window.amountCol = lower.findIndex(h =>
-    h.includes("amount") || h.includes("total") || h.includes("value")
+    h.includes("amount") ||
+    h.includes("total") ||
+    h.includes("value")
   );
 }
 
+// DATE FILTER
 function populateDateFilter() {
   const dates = new Set();
 
   if (window.dateCol >= 0) {
     allRows.forEach(row => {
-      if (row[window.dateCol]) dates.add(row[window.dateCol]);
+      if (row[window.dateCol]) {
+        dates.add(row[window.dateCol]);
+      }
     });
   }
 
-  $("dateFilter").innerHTML = '<option value="">All dates</option>';
+  $("dateFilter").innerHTML =
+    '<option value="">All dates</option>';
 
   [...dates].sort().forEach(date => {
     const option = document.createElement("option");
@@ -134,6 +183,7 @@ function populateDateFilter() {
   });
 }
 
+// FILTER DATA
 function filteredRows() {
   const search = $("search").value.toLowerCase();
   const date = $("dateFilter").value;
@@ -144,51 +194,14 @@ function filteredRows() {
     );
 
     const matchesDate = !date ||
-      (window.dateCol >= 0 && row[window.dateCol] === date);
+      (window.dateCol >= 0 &&
+       row[window.dateCol] === date);
 
     return matchesSearch && matchesDate;
   });
 }
 
-function render() {
-  const rows = filteredRows();
-
-  $("total").textContent = rows.length.toLocaleString();
-
-  let totalAmount = 0;
-  if (window.amountCol >= 0) {
-    rows.forEach(row => {
-      const n = Number(String(row[window.amountCol]).replace(/[^0-9.-]/g, ""));
-      if (Number.isFinite(n)) totalAmount += n;
-    });
-  }
-
-  $("amount").textContent = totalAmount.toLocaleString("en-IN", {
-    maximumFractionDigits: 2
-  });
-
-  const categoryCounts = {};
-  if (window.categoryCol >= 0) {
-    rows.forEach(row => {
-      const category = row[window.categoryCol] || "Other";
-      categoryCounts[category] = (categoryCounts[category] || 0) + 1;
-    });
-  }
-
-  $("categories").textContent = Object.keys(categoryCounts).length;
-
-  $("tableHead").innerHTML =
-    "<tr>" + headers.map(h => `<th>${escapeHTML(h)}</th>`).join("") + "</tr>";
-
-  $("tableBody").innerHTML = rows.slice(0, 1000).map(row =>
-    "<tr>" + headers.map((_, i) =>
-      `<td>${escapeHTML(row[i] || "")}</td>`
-    ).join("") + "</tr>"
-  ).join("");
-
-  renderCharts(categoryCounts);
-}
-
+// HTML SAFETY
 function escapeHTML(value) {
   return String(value).replace(/[&<>"']/g, ch => ({
     "&": "&amp;",
@@ -199,6 +212,62 @@ function escapeHTML(value) {
   })[ch]);
 }
 
+// RENDER DASHBOARD
+function render() {
+  const rows = filteredRows();
+
+  $("total").textContent = rows.length.toLocaleString();
+
+  let totalAmount = 0;
+
+  if (window.amountCol >= 0) {
+    rows.forEach(row => {
+      const n = Number(
+        String(row[window.amountCol]).replace(/[^0-9.-]/g, "")
+      );
+
+      if (Number.isFinite(n)) {
+        totalAmount += n;
+      }
+    });
+  }
+
+  $("amount").textContent =
+    totalAmount.toLocaleString("en-IN", {
+      maximumFractionDigits: 2
+    });
+
+  const categoryCounts = {};
+
+  if (window.categoryCol >= 0) {
+    rows.forEach(row => {
+      const category = row[window.categoryCol] || "Other";
+
+      categoryCounts[category] =
+        (categoryCounts[category] || 0) + 1;
+    });
+  }
+
+  $("categories").textContent =
+    Object.keys(categoryCounts).length;
+
+  $("tableHead").innerHTML =
+    "<tr>" +
+    headers.map(h => `<th>${escapeHTML(h)}</th>`).join("") +
+    "</tr>";
+
+  $("tableBody").innerHTML = rows.slice(0, 1000).map(row =>
+    "<tr>" +
+    headers.map((_, i) =>
+      `<td>${escapeHTML(row[i] || "")}</td>`
+    ).join("") +
+    "</tr>"
+  ).join("");
+
+  renderCharts(categoryCounts);
+}
+
+// CHARTS
 function renderCharts(counts) {
   const labels = Object.keys(counts);
   const values = Object.values(counts);
@@ -209,44 +278,64 @@ function renderCharts(counts) {
   barChart = new Chart($("barChart"), {
     type: "bar",
     data: {
-      labels,
-      datasets: [{ label: "Records", data: values }]
+      labels: labels,
+      datasets: [{
+        label: "Records",
+        data: values
+      }]
     },
-    options: { responsive: true, maintainAspectRatio: false }
+    options: {
+      responsive: true,
+      maintainAspectRatio: false
+    }
   });
 
   pieChart = new Chart($("pieChart"), {
     type: "doughnut",
     data: {
-      labels,
-      datasets: [{ data: values }]
+      labels: labels,
+      datasets: [{
+        data: values
+      }]
     },
-    options: { responsive: true, maintainAspectRatio: false }
+    options: {
+      responsive: true,
+      maintainAspectRatio: false
+    }
   });
 }
 
+// LOAD GOOGLE SHEET DATA
 async function loadData() {
   $("status").textContent = "Loading spreadsheet data...";
   $("status").className = "status";
   $("refresh").disabled = true;
 
   try {
-    const response = await fetch(CSV_URL + "&cache=" + Date.now());
+    const proxyURL =
+      "https://api.allorigins.win/raw?url=" +
+      encodeURIComponent(CSV_URL + "&cache=" + Date.now());
+
+    const response = await fetch(proxyURL);
 
     if (!response.ok) {
-      throw new Error("Google Sheet download failed: " + response.status);
+      throw new Error(
+        "Data loading failed. HTTP " + response.status
+      );
     }
 
     const csvText = await response.text();
 
     if (csvText.trim().startsWith("<")) {
-      throw new Error("Google returned a webpage instead of CSV. Check Publish settings.");
+      throw new Error(
+        "Google returned a webpage instead of CSV."
+      );
     }
 
     const csvRows = parseCSV(csvText);
 
     if (csvRows.length < 2) {
-      throw new Error("No data found in published Google Sheet.");
+      throw new Error("No spreadsheet data found.");
     }
 
     headers = csvRows[0].map(h => h.trim());
@@ -260,22 +349,33 @@ async function loadData() {
     render();
 
     $("status").textContent =
-      `Successfully loaded ${allRows.length.toLocaleString()} records.`;
+      "Successfully loaded " +
+      allRows.length.toLocaleString() +
+      " records.";
 
-  } catch (error) {
-    $("status").textContent = error.message;
+  }
+  catch (error) {
+    $("status").textContent =
+      "Error: " + error.message;
+
     $("status").className = "status error";
-  } finally {
+  }
+  finally {
     $("refresh").disabled = false;
   }
 }
 
+// EVENTS
 $("search").addEventListener("input", render);
 $("dateFilter").addEventListener("change", render);
 $("refresh").addEventListener("click", loadData);
 
+// INITIAL LOAD
 loadData();
+
+// AUTO REFRESH EVERY 5 MINUTES
 setInterval(loadData, 300000);
+
 </script>
 </body>
 </html>
