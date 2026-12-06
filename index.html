@@ -5,7 +5,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TN KL IGCC Dashboard</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script   src="https://cdn.jsdelivr.net/npm/chart.js"   defer> </script>
 
 <style>
 *{box-sizing:border-box}
@@ -371,11 +371,50 @@ $("dateFilter").addEventListener("change", render);
 $("refresh").addEventListener("click", loadData);
 
 // INITIAL LOAD
-loadData();
 
-// AUTO REFRESH EVERY 5 MINUTES
-setInterval(loadData, 300000);
+async function loadData() {
+  $("status").textContent = "Loading data...";
+  $("refresh").disabled = true;
 
-</script>
-</body>
-</html>
+  try {
+    const response = await fetch(CSV_URL, {
+      cache: "no-cache"
+    });
+
+    if (!response.ok) {
+      throw new Error("Data loading failed");
+    }
+
+    const csvText = await response.text();
+
+    if (csvText.trim().startsWith("<")) {
+      throw new Error("Invalid CSV response");
+    }
+
+    const csvRows = parseCSV(csvText);
+
+    if (csvRows.length < 2) {
+      throw new Error("No data found");
+    }
+
+    headers = csvRows[0].map(h => h.trim());
+
+    allRows = csvRows.slice(1).map(row =>
+      headers.map((_, i) => row[i] || "")
+    );
+
+    detectColumns();
+    populateDateFilter();
+    render();
+
+    $("status").textContent =
+      "Loaded " + allRows.length + " records";
+
+  } catch (error) {
+    $("status").textContent =
+      "Error: " + error.message;
+
+  } finally {
+    $("refresh").disabled = false;
+  }
+}
