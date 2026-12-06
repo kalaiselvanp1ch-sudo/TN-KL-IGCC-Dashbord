@@ -1,420 +1,167 @@
+// ==========================================
+// GOOGLE SHEETS → GITHUB DASHBOARD API
+// ==========================================
 
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TN KL IGCC Dashboard</title>
-<script   src="https://cdn.jsdelivr.net/npm/chart.js"   defer> </script>
+const CONFIG = {
+  SPREADSHEET_ID: "1XCgxnwRoPKlzWPhMPlUuFuitakS4g3cU0aErFFZILHo",
+  SHEET_GID: 134717663,
+  CACHE_SECONDS: 60
+};
 
-<style>
-*{box-sizing:border-box}
-body{font-family:Arial,sans-serif;margin:0;padding:20px;background:#f3f6fb;color:#172033}
-h1{margin-top:0}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:15px}
-.card,.panel{background:white;padding:18px;border-radius:12px;box-shadow:0 2px 8px #0001;margin-bottom:15px}
-.value{font-size:26px;font-weight:bold;margin-top:8px}
-.controls{display:flex;gap:10px;flex-wrap:wrap;margin:15px 0}
-input,select,button{padding:10px;border:1px solid #ccd3df;border-radius:7px}
-button{background:#174ea6;color:white;cursor:pointer}
-button:disabled{opacity:.5}
-.status{margin:12px 0;color:#16733c}
-.error{color:#c62828}
-.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:15px}
-canvas{max-height:300px}
-table{border-collapse:collapse;width:100%;background:white}
-th,td{padding:10px;border-bottom:1px solid #eee;text-align:left;white-space:nowrap}
-th{background:#eaf0fa}
-.table-wrap{overflow:auto}
-</style>
-</head>
 
-<body>
+// ==========================================
+// MAIN API FUNCTION
+// ==========================================
 
-<h1>TN KL IGCC Dashboard</h1>
-<div id="status" class="status">Loading data...</div>
+function doGet(e) {
+  const callback = e && e.parameter ? e.parameter.callback : "";
 
-<div class="controls">
-<input id="search" placeholder="Search records...">
-<select id="dateFilter">
-<option value="">All dates</option>
-</select>
-<button id="refresh">Refresh Data</button>
-</div>
-
-<div class="cards">
-<div class="card">
-Total Records
-<div class="value" id="total">0</div>
-</div>
-
-<div class="card">
-Total Amount
-<div class="value" id="amount">0</div>
-</div>
-
-<div class="card">
-Categories
-<div class="value" id="categories">0</div>
-</div>
-</div>
-
-<div class="charts">
-<div class="panel">
-<h3>Category Summary</h3>
-<canvas id="barChart"></canvas>
-</div>
-
-<div class="panel">
-<h3>Category Distribution</h3>
-<canvas id="pieChart"></canvas>
-</div>
-</div>
-
-<div class="panel">
-<h3>Source Records</h3>
-<div class="table-wrap">
-<table>
-<thead id="tableHead"></thead>
-<tbody id="tableBody"></tbody>
-</table>
-</div>
-</div>
-
-<script>
-
-// GOOGLE SHEET CSV URL
-const CSV_URL =
-"https://docs.google.com/spreadsheets/d/e/2PACX-1vRb3-_arhF5V29TUV50XZhQJlYJae4--rF0ed_8jp9yfO_vACmW4eUtk9SN30-rtneaEzltsBLIzC6I/pub?gid=134717663&single=true&output=csv";
-
-let headers = [];
-let allRows = [];
-let barChart = null;
-let pieChart = null;
-
-const $ = id => document.getElementById(id);
-
-// CSV PARSER
-function parseCSV(text) {
-  const rows = [];
-  let row = [];
-  let cell = "";
-  let quoted = false;
-
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-
-    if (ch === '"') {
-      if (quoted && text[i + 1] === '"') {
-        cell += '"';
-        i++;
-      } else {
-        quoted = !quoted;
-      }
-    }
-    else if (ch === "," && !quoted) {
-      row.push(cell);
-      cell = "";
-    }
-    else if ((ch === "\n" || ch === "\r") && !quoted) {
-      if (ch === "\r" && text[i + 1] === "\n") i++;
-      row.push(cell);
-
-      if (row.some(v => v.trim() !== "")) {
-        rows.push(row);
-      }
-
-      row = [];
-      cell = "";
-    }
-    else {
-      cell += ch;
-    }
+  // Validate JSONP callback
+  if (!callback || !/^[a-zA-Z_$][0-9a-zA-Z_$.[\]]*$/.test(callback)) {
+    return ContentService
+      .createTextOutput(JSON.stringify({
+        success: false,
+        error: "Valid callback parameter is required."
+      }))
+      .setMimeType(ContentService.MimeType.JSON);
   }
-
-  row.push(cell);
-
-  if (row.some(v => v.trim() !== "")) {
-    rows.push(row);
-  }
-
-  return rows;
-}
-
-// DETECT COLUMNS
-function detectColumns() {
-  const lower = headers.map(h => h.toLowerCase());
-
-  window.dateCol = lower.findIndex(h => h.includes("date"));
-
-  window.categoryCol = lower.findIndex(h =>
-    h.includes("category") ||
-    h.includes("type") ||
-    h.includes("store")
-  );
-
-  window.amountCol = lower.findIndex(h =>
-    h.includes("amount") ||
-    h.includes("total") ||
-    h.includes("value")
-  );
-}
-
-// DATE FILTER
-function populateDateFilter() {
-  const dates = new Set();
-
-  if (window.dateCol >= 0) {
-    allRows.forEach(row => {
-      if (row[window.dateCol]) {
-        dates.add(row[window.dateCol]);
-      }
-    });
-  }
-
-  $("dateFilter").innerHTML =
-    '<option value="">All dates</option>';
-
-  [...dates].sort().forEach(date => {
-    const option = document.createElement("option");
-    option.value = date;
-    option.textContent = date;
-    $("dateFilter").appendChild(option);
-  });
-}
-
-// FILTER DATA
-function filteredRows() {
-  const search = $("search").value.toLowerCase();
-  const date = $("dateFilter").value;
-
-  return allRows.filter(row => {
-    const matchesSearch = row.some(v =>
-      String(v).toLowerCase().includes(search)
-    );
-
-    const matchesDate = !date ||
-      (window.dateCol >= 0 &&
-       row[window.dateCol] === date);
-
-    return matchesSearch && matchesDate;
-  });
-}
-
-// HTML SAFETY
-function escapeHTML(value) {
-  return String(value).replace(/[&<>"']/g, ch => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;"
-  })[ch]);
-}
-
-// RENDER DASHBOARD
-function render() {
-  const rows = filteredRows();
-
-  $("total").textContent = rows.length.toLocaleString();
-
-  let totalAmount = 0;
-
-  if (window.amountCol >= 0) {
-    rows.forEach(row => {
-      const n = Number(
-        String(row[window.amountCol]).replace(/[^0-9.-]/g, "")
-      );
-
-      if (Number.isFinite(n)) {
-        totalAmount += n;
-      }
-    });
-  }
-
-  $("amount").textContent =
-    totalAmount.toLocaleString("en-IN", {
-      maximumFractionDigits: 2
-    });
-
-  const categoryCounts = {};
-
-  if (window.categoryCol >= 0) {
-    rows.forEach(row => {
-      const category = row[window.categoryCol] || "Other";
-
-      categoryCounts[category] =
-        (categoryCounts[category] || 0) + 1;
-    });
-  }
-
-  $("categories").textContent =
-    Object.keys(categoryCounts).length;
-
-  $("tableHead").innerHTML =
-    "<tr>" +
-    headers.map(h => `<th>${escapeHTML(h)}</th>`).join("") +
-    "</tr>";
-
-  $("tableBody").innerHTML = rows.slice(0, 1000).map(row =>
-    "<tr>" +
-    headers.map((_, i) =>
-      `<td>${escapeHTML(row[i] || "")}</td>`
-    ).join("") +
-    "</tr>"
-  ).join("");
-
-  renderCharts(categoryCounts);
-}
-
-// CHARTS
-function renderCharts(counts) {
-  const labels = Object.keys(counts);
-  const values = Object.values(counts);
-
-  if (barChart) barChart.destroy();
-  if (pieChart) pieChart.destroy();
-
-  barChart = new Chart($("barChart"), {
-    type: "bar",
-    data: {
-      labels: labels,
-      datasets: [{
-        label: "Records",
-        data: values
-      }]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false
-    }
-  });
-
-  pieChart = new Chart($("pieChart"), {
-    type: "doughnut",
-    data: {
-      labels: labels,
-      datasets: [{
-        data: values
-      }]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false
-    }
-  });
-}
-
-// LOAD GOOGLE SHEET DATA
-async function loadData() {
-  $("status").textContent = "Loading spreadsheet data...";
-  $("status").className = "status";
-  $("refresh").disabled = true;
 
   try {
-    const proxyURL =
-      "https://api.allorigins.win/raw?url=" +
-      encodeURIComponent(CSV_URL + "&cache=" + Date.now());
+    const cache = CacheService.getScriptCache();
+    const cacheKey = "dashboard_data_v1";
 
-    const response = await fetch(proxyURL);
+    let json = cache.get(cacheKey);
 
-    if (!response.ok) {
-      throw new Error(
-        "Data loading failed. HTTP " + response.status
+    if (!json) {
+      const spreadsheet = SpreadsheetApp.openById(
+        CONFIG.SPREADSHEET_ID
       );
-    }
 
-    const csvText = await response.text();
-
-    if (csvText.trim().startsWith("<")) {
-      throw new Error(
-        "Google returned a webpage instead of CSV."
+      // Find the correct tab using its GID
+      const sheet = spreadsheet.getSheets().find(
+        s => s.getSheetId() === CONFIG.SHEET_GID
       );
+
+      if (!sheet) {
+        throw new Error(
+          "Google Sheet tab not found. Please check SHEET_GID."
+        );
+      }
+
+      const lastRow = sheet.getLastRow();
+      const lastCol = sheet.getLastColumn();
+
+      let headers = [];
+      let data = [];
+
+      if (lastRow > 0 && lastCol > 0) {
+        const values = sheet
+          .getRange(1, 1, lastRow, lastCol)
+          .getValues();
+
+        headers = values[0].map((header, index) => {
+          const name = String(header || "").trim();
+          return name || "Column" + (index + 1);
+        });
+
+        data = values.slice(1).map(row => {
+          const record = {};
+
+          headers.forEach((header, index) => {
+            let value = row[index];
+
+            // Convert dates into readable strings
+            if (value instanceof Date) {
+              value = Utilities.formatDate(
+                value,
+                Session.getScriptTimeZone(),
+                "yyyy-MM-dd HH:mm:ss"
+              );
+            }
+
+            record[header] = value;
+          });
+
+          return record;
+        });
+      }
+
+      const result = {
+        success: true,
+        sheetName: sheet.getName(),
+        headers: headers,
+        data: data,
+        totalRows: data.length,
+        lastUpdated: new Date().toISOString()
+      };
+
+      json = JSON.stringify(result);
+
+      // Cache only when the response fits the cache value limit
+      if (json.length < 90000) {
+        cache.put(
+          cacheKey,
+          json,
+          CONFIG.CACHE_SECONDS
+        );
+      }
     }
 
-    const csvRows = parseCSV(csvText);
-
-    if (csvRows.length < 2) {
-      throw new Error("No spreadsheet data found.");
-    }
-
-    headers = csvRows[0].map(h => h.trim());
-
-    allRows = csvRows.slice(1).map(row =>
-      headers.map((_, i) => row[i] || "")
-    );
-
-    detectColumns();
-    populateDateFilter();
-    render();
-
-    $("status").textContent =
-      "Successfully loaded " +
-      allRows.length.toLocaleString() +
-      " records.";
-
-  }
-  catch (error) {
-    $("status").textContent =
-      "Error: " + error.message;
-
-    $("status").className = "status error";
-  }
-  finally {
-    $("refresh").disabled = false;
-  }
-}
-
-// EVENTS
-$("search").addEventListener("input", render);
-$("dateFilter").addEventListener("change", render);
-$("refresh").addEventListener("click", loadData);
-
-// INITIAL LOAD
-
-async function loadData() {
-  $("status").textContent = "Loading data...";
-  $("refresh").disabled = true;
-
-  try {
-    const response = await fetch(CSV_URL, {
-      cache: "no-cache"
-    });
-
-    if (!response.ok) {
-      throw new Error("Data loading failed");
-    }
-
-    const csvText = await response.text();
-
-    if (csvText.trim().startsWith("<")) {
-      throw new Error("Invalid CSV response");
-    }
-
-    const csvRows = parseCSV(csvText);
-
-    if (csvRows.length < 2) {
-      throw new Error("No data found");
-    }
-
-    headers = csvRows[0].map(h => h.trim());
-
-    allRows = csvRows.slice(1).map(row =>
-      headers.map((_, i) => row[i] || "")
-    );
-
-    detectColumns();
-    populateDateFilter();
-    render();
-
-    $("status").textContent =
-      "Loaded " + allRows.length + " records";
+    return ContentService
+      .createTextOutput(callback + "(" + json + ");")
+      .setMimeType(ContentService.MimeType.JAVASCRIPT);
 
   } catch (error) {
-    $("status").textContent =
-      "Error: " + error.message;
+    const errorResult = {
+      success: false,
+      error: error.message
+    };
 
-  } finally {
-    $("refresh").disabled = false;
+    return ContentService
+      .createTextOutput(
+        callback + "(" + JSON.stringify(errorResult) + ");"
+      )
+      .setMimeType(ContentService.MimeType.JAVASCRIPT);
   }
+}
+
+
+// ==========================================
+// TEST GOOGLE SHEET CONNECTION
+// ==========================================
+
+function testConnection() {
+  const spreadsheet = SpreadsheetApp.openById(
+    CONFIG.SPREADSHEET_ID
+  );
+
+  const sheet = spreadsheet.getSheets().find(
+    s => s.getSheetId() === CONFIG.SHEET_GID
+  );
+
+  if (!sheet) {
+    throw new Error("Google Sheet tab not found. Check the GID.");
+  }
+
+  Logger.log("Connection successful!");
+  Logger.log("Spreadsheet: " + spreadsheet.getName());
+  Logger.log("Sheet: " + sheet.getName());
+  Logger.log("Sheet GID: " + sheet.getSheetId());
+  Logger.log("Total rows: " + sheet.getLastRow());
+  Logger.log("Total columns: " + sheet.getLastColumn());
+
+  return "Connection successful!";
+}
+
+
+// ==========================================
+// CLEAR DASHBOARD CACHE
+// ==========================================
+
+function clearDashboardCache() {
+  CacheService
+    .getScriptCache()
+    .remove("dashboard_data_v1");
+
+  Logger.log("Dashboard cache cleared.");
 }
