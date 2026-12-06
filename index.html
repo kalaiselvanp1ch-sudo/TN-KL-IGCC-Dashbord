@@ -1,167 +1,47 @@
-// ==========================================
-// GOOGLE SHEETS → GITHUB DASHBOARD API
-// ==========================================
 
-const CONFIG = {
-  SPREADSHEET_ID: "1XCgxnwRoPKlzWPhMPlUuFuitakS4g3cU0aErFFZILHo",
-  SHEET_GID: 134717663,
-  CACHE_SECONDS: 60
-};
+const API_URL = "https://script.google.com/a/macros/external.scootsy.com/s/AKfycbxmDJadiQP7TtA8wY_64sFeMLtv4D7_78byhEOKx49XzdRGGDi--edBtW5qmh5UuZkg/exec";
 
+function loadDashboardData() {
 
-// ==========================================
-// MAIN API FUNCTION
-// ==========================================
+  const callbackName = "dashboardCallback_" + Date.now();
 
-function doGet(e) {
-  const callback = e && e.parameter ? e.parameter.callback : "";
+  const script = document.createElement("script");
 
-  // Validate JSONP callback
-  if (!callback || !/^[a-zA-Z_$][0-9a-zA-Z_$.[\]]*$/.test(callback)) {
-    return ContentService
-      .createTextOutput(JSON.stringify({
-        success: false,
-        error: "Valid callback parameter is required."
-      }))
-      .setMimeType(ContentService.MimeType.JSON);
-  }
+  window[callbackName] = function(response) {
 
-  try {
-    const cache = CacheService.getScriptCache();
-    const cacheKey = "dashboard_data_v1";
-
-    let json = cache.get(cacheKey);
-
-    if (!json) {
-      const spreadsheet = SpreadsheetApp.openById(
-        CONFIG.SPREADSHEET_ID
-      );
-
-      // Find the correct tab using its GID
-      const sheet = spreadsheet.getSheets().find(
-        s => s.getSheetId() === CONFIG.SHEET_GID
-      );
-
-      if (!sheet) {
-        throw new Error(
-          "Google Sheet tab not found. Please check SHEET_GID."
-        );
-      }
-
-      const lastRow = sheet.getLastRow();
-      const lastCol = sheet.getLastColumn();
-
-      let headers = [];
-      let data = [];
-
-      if (lastRow > 0 && lastCol > 0) {
-        const values = sheet
-          .getRange(1, 1, lastRow, lastCol)
-          .getValues();
-
-        headers = values[0].map((header, index) => {
-          const name = String(header || "").trim();
-          return name || "Column" + (index + 1);
-        });
-
-        data = values.slice(1).map(row => {
-          const record = {};
-
-          headers.forEach((header, index) => {
-            let value = row[index];
-
-            // Convert dates into readable strings
-            if (value instanceof Date) {
-              value = Utilities.formatDate(
-                value,
-                Session.getScriptTimeZone(),
-                "yyyy-MM-dd HH:mm:ss"
-              );
-            }
-
-            record[header] = value;
-          });
-
-          return record;
-        });
-      }
-
-      const result = {
-        success: true,
-        sheetName: sheet.getName(),
-        headers: headers,
-        data: data,
-        totalRows: data.length,
-        lastUpdated: new Date().toISOString()
-      };
-
-      json = JSON.stringify(result);
-
-      // Cache only when the response fits the cache value limit
-      if (json.length < 90000) {
-        cache.put(
-          cacheKey,
-          json,
-          CONFIG.CACHE_SECONDS
-        );
-      }
+    if (!response.success) {
+      console.error("API Error:", response.error);
+      return;
     }
 
-    return ContentService
-      .createTextOutput(callback + "(" + json + ");")
-      .setMimeType(ContentService.MimeType.JAVASCRIPT);
+    console.log("Successfully Connected!");
+    console.log("Total Rows:", response.totalRows);
+    console.log("Headers:", response.headers);
+    console.log("Data:", response.data);
 
-  } catch (error) {
-    const errorResult = {
-      success: false,
-      error: error.message
-    };
+    // Store dashboard data
+    window.dashboardData = response.data;
 
-    return ContentService
-      .createTextOutput(
-        callback + "(" + JSON.stringify(errorResult) + ");"
-      )
-      .setMimeType(ContentService.MimeType.JAVASCRIPT);
-  }
+    // Call your dashboard rendering function
+    if (typeof renderDashboard === "function") {
+      renderDashboard(response.data);
+    }
+
+    delete window[callbackName];
+    script.remove();
+  };
+
+  script.onerror = function() {
+    console.error("Google Sheets connection failed");
+
+    delete window[callbackName];
+    script.remove();
+  };
+
+  script.src = API_URL + "?callback=" + callbackName;
+
+  document.body.appendChild(script);
 }
 
+loadDashboardData();
 
-// ==========================================
-// TEST GOOGLE SHEET CONNECTION
-// ==========================================
-
-function testConnection() {
-  const spreadsheet = SpreadsheetApp.openById(
-    CONFIG.SPREADSHEET_ID
-  );
-
-  const sheet = spreadsheet.getSheets().find(
-    s => s.getSheetId() === CONFIG.SHEET_GID
-  );
-
-  if (!sheet) {
-    throw new Error("Google Sheet tab not found. Check the GID.");
-  }
-
-  Logger.log("Connection successful!");
-  Logger.log("Spreadsheet: " + spreadsheet.getName());
-  Logger.log("Sheet: " + sheet.getName());
-  Logger.log("Sheet GID: " + sheet.getSheetId());
-  Logger.log("Total rows: " + sheet.getLastRow());
-  Logger.log("Total columns: " + sheet.getLastColumn());
-
-  return "Connection successful!";
-}
-
-
-// ==========================================
-// CLEAR DASHBOARD CACHE
-// ==========================================
-
-function clearDashboardCache() {
-  CacheService
-    .getScriptCache()
-    .remove("dashboard_data_v1");
-
-  Logger.log("Dashboard cache cleared.");
-}
